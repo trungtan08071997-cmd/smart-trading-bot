@@ -13,8 +13,11 @@ ARIMA_ORDER, ARIMA_Z, ARIMA_LB = (1, 1, 1), 0.5, 150
 MIN_VOL, MAX_COINS, MAX_SPREAD = 5_000_000, 120, 0.5
 PAPER, UNIVERSE_CSV = 'paper_trades.csv', 'universe_latest.csv'
 
-ex = ccxt.binance({'enableRateLimit': True})
-
+ex = ccxt.binance({
+    'enableRateLimit': True,
+    'timeout': 30000,
+})
+ex.urls['api']['public'] = 'https://data-api.binance.vision'
 # ---------- DISCORD ----------
 def discord(text):
     url = os.environ.get('DISCORD_WEBHOOK')

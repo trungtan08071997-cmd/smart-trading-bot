@@ -4,7 +4,7 @@ from core import (FEATURES, ROUND_TRIP_COST, add_indicators, make_barriers, barr
                   breakeven_prob, pre_gate, arima_signal, arima_ok, fit_models,
                   side_predict, btc_filter_ok)
 
-# ---------- CẤU HÌNH (giống sidebar của bạn) ----------
+# ---------- CẤU HÌNH ----------
 CFG = dict(margin=0.03, rr_min=1.2, flow_min=55, min_auc=0.55,
            arima_mode='strict', btc_filter='smart', corr_thr=0.30, allow_short=True)
 TF, HORIZON = '4h', 12
@@ -13,11 +13,12 @@ ARIMA_ORDER, ARIMA_Z, ARIMA_LB = (1, 1, 1), 0.5, 150
 MIN_VOL, MAX_COINS, MAX_SPREAD = 5_000_000, 120, 0.5
 PAPER, UNIVERSE_CSV = 'paper_trades.csv', 'universe_latest.csv'
 
-ex = ccxt.binance({
+# ---------- KUCOIN (thay Binance) ----------
+ex = ccxt.kucoin({
     'enableRateLimit': True,
     'timeout': 30000,
 })
-ex.urls['api']['public'] = 'https://data-api.binance.vision'
+
 # ---------- DISCORD ----------
 def discord(text):
     url = os.environ.get('DISCORD_WEBHOOK')
@@ -35,23 +36,30 @@ def discord(text):
             except Exception:
                 _t.sleep(1 + a)
 
-# ---------- DỮ LIỆU ----------
-def ohlcv(sym, tf, n=1000):
-    raw = ex.fetch_ohlcv(sym, tf, limit=n)
-    if raw and raw[-1][0] + ex.parse_timeframe(tf)*1000 > ex.milliseconds():
-        raw = raw[:-1]
-    df = pd.DataFrame(raw, columns=['timestamp','open','high','low','close','volume'])
-    df['timestamp'] = pd.to_datetime(df['timestamp'], unit='ms')
-    return df
+# ---------- DỮ LIỆU (KuCoin) ----------
+def ohlcv(sym, tf, n=1000, retries=3):
+    for attempt in range(retries):
+        try:
+            raw = ex.fetch_ohlcv(sym, tf, limit=n)
+            if raw and raw[-1][0] + ex.parse_timeframe(tf)*1000 > ex.milliseconds():
+                raw = raw[:-1]
+            df = pd.DataFrame(raw, columns=['timestamp','open','high','low','close','volume'])
+            df['timestamp'] = pd.to_datetime(df['timestamp'], unit='ms')
+            return df
+        except Exception as e:
+            if attempt == retries - 1:
+                raise
+            _t.sleep(2 ** attempt)
+    return None
 
 def btc_ctx(tf):
-    df = ohlcv('BTC/USDT', tf, 1500); c = df['close']
+    df = ohlcv('BTC-USDT', tf, 1500); c = df['close']
     return pd.DataFrame({'timestamp': df['timestamp'], 'btc_ret1': c.pct_change(),
                          'btc_ret5': c.pct_change(5),
                          'btc_trend': c / c.ewm(span=50, adjust=False).mean() - 1,
                          'btc_vol': c.pct_change().rolling(20).std()})
 
-# ---------- 7 CỔNG (giống Tab 3/7) ----------
+# ---------- 7 CỔNG ----------
 def gates(res, side):
     thr = breakeven_prob(res['tp_pct'], res['sl_pct']) + CFG['margin']
     p   = res['p_buy'] if side == 'long' else res['p_sell']
@@ -65,11 +73,11 @@ def gates(res, side):
          ('ARIMA',    arima_ok(side, res['arima']['trend'] if res.get('arima') else 'FLAT', CFG['arima_mode']))]
     return g, thr
 
-WHY = {'rr_low':'R:R', 'btc':'BTC', 'flow':'Flow',
+WHY = {'rr_low':'R:R', 'btc':'BTC', 'flow':'Flow', 'x':'SHORT tắt',
        'arima_flat':'ARIMA', 'arima_conflict':'ARIMA', 'arima':'ARIMA'}
 
 def eval_coin(sym, qv, spread, bctx):
-    coin = sym.replace('/USDT','')
+    coin = sym.replace('-USDT','')
     row = dict(coin=coin, sym=sym, vol_m=round(qv/1e6,1),
                spread=round(spread,3) if spread is not None else None,
                status='🚫', side='—', gate='—', p=None, auc=None, flow=None, corr=None,
@@ -131,7 +139,7 @@ def eval_coin(sym, qv, spread, bctx):
         row.update(status='❌', gate=WHY.get(r, r), n_ok=0)
     return row
 
-# ---------- PAPER (ghi ✅ + chấm lệnh mở) ----------
+# ---------- PAPER ----------
 def paper_log(rows):
     dfp = pd.read_csv(PAPER) if os.path.exists(PAPER) else pd.DataFrame()
     have = set(dfp['id']) if len(dfp) else set()
@@ -223,7 +231,7 @@ for s, t in tick.items():
         mid = (float(b)+float(a))/2
         sp[s] = (float(a)-float(b))/mid*100 if mid > 0 else None
 uni = [s for s, t in tick.items()
-       if s.endswith('/USDT') and (t.get('quoteVolume') or 0) >= MIN_VOL
+       if s.endswith('-USDT') and (t.get('quoteVolume') or 0) >= MIN_VOL
        and (sp.get(s) is None or sp.get(s) <= MAX_SPREAD)]
 uni = sorted(uni, key=lambda s: -tick[s]['quoteVolume'])[:MAX_COINS]
 bctx = btc_ctx(TF)
@@ -233,7 +241,7 @@ for s in uni:
     try:
         rows.append(eval_coin(s, tick[s]['quoteVolume'], sp.get(s), bctx))
     except Exception:
-        rows.append(dict(coin=s.replace('/USDT',''), sym=s, status='🚫', side='—', gate='lỗi',
+        rows.append(dict(coin=s.replace('-USDT',''), sym=s, status='🚫', side='—', gate='lỗi',
                          p=None, auc=None, flow=None, corr=None, arima='—',
                          entry=None, tp=None, sl=None, n_ok=0, ts=None,
                          vol_m=round(tick[s]['quoteVolume']/1e6,1), spread=sp.get(s)))

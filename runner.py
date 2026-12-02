@@ -22,20 +22,27 @@ ex = ccxt.kucoin({
 # ---------- DISCORD ----------
 def discord(text):
     url = os.environ.get('DISCORD_WEBHOOK')
-    if not url: return
+    if not url:
+        print("⚠️ DISCORD_WEBHOOK chưa set — bỏ qua gửi Discord")
+        return
     for chunk in [text[i:i+1900] for i in range(0, len(text), 1900)]:
         body = json.dumps({'content': chunk}).encode()
         for a in range(3):
             try:
                 req = urllib.request.Request(url, data=body, headers={'Content-Type': 'application/json'})
                 with urllib.request.urlopen(req, timeout=10) as r:
-                    if r.status in (200, 204): break
+                    if r.status in (200, 204):
+                        print("✅ Đã gửi Discord")
+                        break
             except urllib.error.HTTPError as e:
-                if e.code == 429: _t.sleep(2 + a*2); continue
-                raise
-            except Exception:
+                print(f"❌ Discord HTTP {e.code}: {e.reason}")
+                if e.code == 429:
+                    _t.sleep(2 + a*2)
+                    continue
+                break  # 403/404 = webhook chết, không retry
+            except Exception as e:
+                print(f"⚠️ Discord lỗi: {e}")
                 _t.sleep(1 + a)
-
 # ---------- DỮ LIỆU (KuCoin) ----------
 def ohlcv(sym, tf, n=1000, retries=3):
     for attempt in range(retries):

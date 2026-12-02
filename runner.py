@@ -85,6 +85,9 @@ def eval_coin(sym, qv, spread, bctx):
     if alive and CFG['arima_mode'] != 'off':
         ar = arima_signal(df['close'].to_numpy(), HORIZON, ARIMA_ORDER, ARIMA_Z, ARIMA_LB)
         tr = ar['trend'] if ar else 'FLAT'
+        for s in list(alive):
+            if not arima_ok(s, tr, CFG['arima_mode']):
+                reasons[s] = 'arima_flat' if tr == 'FLAT' else 'arima_conflict'
         alive = [s for s in alive if arima_ok(s, tr, CFG['arima_mode'])]
     row['arima'] = ar['trend'] if ar else '—'
     side = (alive[0] if len(alive) == 1 else ('long' if fl >= 50 else 'short')) if alive \

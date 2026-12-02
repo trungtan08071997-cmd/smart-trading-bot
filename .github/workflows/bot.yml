@@ -1,0 +1,26 @@
+name: bot-cron
+on:
+  schedule:
+    - cron: "5 0,4,8,12,16,20 * * *"
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install ccxt pandas numpy scikit-learn statsmodels xgboost lightgbm
+      - run: python runner.py
+        env:
+          DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
+          DISCORD_ROLE: ${{ secrets.DISCORD_ROLE }}
+      - name: commit state
+        run: |
+          git config user.name "bot"
+          git config user.email "bot@local"
+          git add paper_trades.csv universe_latest.csv 2>/dev/null || true
+          git diff --cached --quiet || { git commit -m "scan $(date -u +%FT%TZ)" && git push; }

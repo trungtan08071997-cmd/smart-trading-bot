@@ -369,50 +369,53 @@ def build_report(rows, dfp, n_new):
     return "\n".join(L)
 
 
-# ---------- CHẠY ----------
-def main():
-    if _CORE_ERR is not None:
-        raise SystemExit(f'❌ Không import được core.py: {_CORE_ERR!r}')
-
-    t0 = _t.time()
+# ---------- CHẠY (có bảo hiểm: crash cũng nhắn Discord) ----------
+import traceback as _tb
+try:
     tick = ex.fetch_tickers()
+    print("DEBUG tickers:", len(tick))
+    if tick:
+        k0 = next(iter(tick)); t0 = tick[k0]
+        print("DEBUG sample symbol:", repr(k0))
+        print("DEBUG sample qv/base/last/bid/ask:",
+              t0.get('quoteVolume'), t0.get('baseVolume'), t0.get('last'), t0.get('bid'), t0.get('ask'))
+
     sp = {}
     for s, t in tick.items():
         b, a = t.get('bid'), t.get('ask')
         if b and a and float(b) > 0:
-            mid = (float(b) + float(a)) / 2
-            sp[s] = (float(a) - float(b)) / mid * 100 if mid > 0 else None
-    uni = [s for s, t in tick.items()                     # [FIX 3]
-           if s.endswith(QUOTE) and (t.get('quoteVolume') or 0) >= MIN_VOL
-           and (sp.get(s) is None or sp.get(s) <= MAX_SPREAD)]
-    uni = sorted(uni, key=lambda s: -tick[s]['quoteVolume'])[:MAX_COINS]
-    print(f'Universe: {len(uni)} coin (trong {len(tick)} ticker)')
+            mid = (float(b)+float(a))/2
+            sp[s] = (float(a)-float(b))/mid*100 if mid > 0 else None
+
+    def qv(t):
+        return t.get('quoteVolume') or (t.get('last',0) or 0) * (t.get('baseVolume',0) or 0)
+
+    step1 = [s for s, t in tick.items() if s.endswith('/USDT')]
+    step2 = [s for s in step1 if qv(tick[s]) >= MIN_VOL]
+    step3 = [s for s in step2 if sp.get(s) is None or sp.get(s) <= MAX_SPREAD]
+    print(f"DEBUG /USDT:{len(step1)} vol>=5M:{len(step2)} spread<=0.5:{len(step3)}")
+    uni = sorted(step3, key=lambda s: -qv(tick[s]))[:MAX_COINS]
+    print("DEBUG UNIVERSE:", len(uni), "| first3:", uni[:3])
 
     bctx = btc_ctx(TF)
-
     rows = []
     for s in uni:
         try:
-            rows.append(eval_coin(s, tick[s]['quoteVolume'], sp.get(s), bctx))
-        except Exception as e:  # noqa: BLE001
-            print(f'⚠️ {s}: {type(e).__name__}: {e}')
-            rows.append(dict(coin=s.split('/')[0], sym=s, status='🚫', side='—', gate='lỗi',
+            rows.append(eval_coin(s, qv(tick[s]), sp.get(s), bctx))
+        except Exception:
+            rows.append(dict(coin=s.replace('/USDT',''), sym=s, status='🚫', side='—', gate='lỗi',
                              p=None, auc=None, flow=None, corr=None, arima='—',
                              entry=None, tp=None, sl=None, n_ok=0, ts=None,
-                             vol_m=round((tick[s].get('quoteVolume') or 0) / 1e6, 1),
-                             spread=sp.get(s)))
+                             vol_m=round(qv(tick[s])/1e6,1), spread=sp.get(s)))
     pd.DataFrame(rows).to_csv(UNIVERSE_CSV, index=False)
 
     dfp, n_new = paper_log(rows)
-    dfp, n_closed = paper_resolve(dfp)
+    dfp, _ = paper_resolve(dfp)
     msg = build_report(rows, dfp, n_new)
-    sent = discord(msg)
+    discord(msg)
     print(msg)
-    print(f'⏱ {_t.time() - t0:.0f}s | paper mới {n_new} | đóng {n_closed} | discord {"OK" if sent else "FAIL"}')
-    return 0 if sent else 2
 
-
-if __name__ == '__main__':
-    if '--ping' in sys.argv:
-        sys.exit(0 if discord('🔧 pong — webhook OK từ runner.py') else 1)
-    sys.exit(main())
+except Exception:
+    err = _tb.format_exc()
+    print(err)
+    discord(f"🛑 BOT CRASH (đêm {datetime.now(timezone.utc):%d/%m %H:%M} UTC)\n```\n{err[-1500:]}\n```")
